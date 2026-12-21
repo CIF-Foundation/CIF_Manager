@@ -27,6 +27,12 @@
 #   The primary lvrt (started by nilvrt) is outside the namespace and never sees CIF
 #   settings. It cannot start a CIF application, at boot or after a restart.
 #
+#   If a program outside the namespace replaces lvrt.conf (a new file with the same
+#   name; LabVIEW does this when a project connects to the target), Linux removes the
+#   mounts on it in all namespaces. The runtimes that are in operation are not
+#   affected. A later launch inside that namespace then uses method 2 and writes a
+#   warning to the step log and to syslog. The next manager start makes a new namespace.
+#
 #   A user namespace (unshare -r) is not used: lvrt gets its real-time rights from file
 #   capabilities, and they do not apply there (measured: no RR threads, no locked memory).
 #
@@ -68,6 +74,8 @@
 #   LVRT_CIF_READ_TIMEOUT     Seconds to wait for the start line of the new lvrt
 #                             (default: 10)
 #   LVRT_CIF_STEPLOG          Step log (default: /tmp/lvrt-cif-launch.log)
+#   LVRT_CIF_NSFILE           File with the name of the last CIF namespace
+#                             (default: /var/run/lvrt-cif-namespace)
 #   Method 2 only:
 #   NIRTCFG                   default: /usr/local/natinst/bin/nirtcfg
 #   LVRT_CIF_SNAPSHOT         Copy of the pre-overlay config while a launch is in progress
@@ -114,6 +122,7 @@ READ_TIMEOUT="${LVRT_CIF_READ_TIMEOUT:-10}"
 NS_WAIT="${LVRT_CIF_NS_WAIT:-15}"                       # In a CIF namespace: wait for lvrt.conf
 METHOD="${LVRT_CIF_METHOD:-auto}"                       # auto | overlay
 MOUNTS="${LVRT_CIF_MOUNTS:-private}"                    # private | follow
+NSFILE="${LVRT_CIF_NSFILE:-/var/run/lvrt-cif-namespace}" # Name of the last CIF namespace
 BANNER="Welcome to LabVIEW Real-Time"                   # Start line that lvrt prints
 
 TAB=$(printf '\t')                                      # Field sep: section<TAB>token<TAB>value
@@ -361,6 +370,14 @@ live_is_mounted() {
 	awk -v p="$LIVE" '$5 == p { found = 1 } END { exit !found }' /proc/self/mountinfo 2>/dev/null
 }
 
+# True when this process is in the namespace that the last manager launch made
+# (launch_in_new_namespace writes its name to NSFILE).
+in_recorded_namespace() {
+	[ -r "$NSFILE" ] || return 1
+	_ns=$(readlink /proc/self/ns/mnt 2>/dev/null) || return 1
+	[ -n "$_ns" ] && [ "$(cat "$NSFILE" 2>/dev/null)" = "$_ns" ]
+}
+
 # Generate lvrt-run.sh for lvuser: sets the LabVIEW RT environment, starts lvrt in the
 # background and writes its PID.
 write_runner() {
@@ -467,6 +484,9 @@ mount_cif_config() {
 		return 1
 	fi
 	log_step "namespace $(readlink /proc/self/ns/mnt 2>/dev/null): $CIF mounted on $LIVE"
+	# Record the namespace, so that a later launch can tell "CIF namespace that lost
+	# its mounts" from "not a CIF namespace".
+	(readlink /proc/self/ns/mnt >"$NSFILE" && chmod 644 "$NSFILE") 2>/dev/null || true
 }
 
 # Method 1, root, inside the new mount namespace, after mount_cif_config. Exits when
@@ -598,6 +618,10 @@ elif [ "$(id -u)" -eq 0 ]; then
 		LVRT_CIF_INNER=1 LVRT_CIF_INNER_MOUNTS=private exec unshare -m /bin/sh "$SELF" "$CIF" "$LVRT_EXTRA" "$PIDFILE"
 	fi
 	FALLBACK="no mount namespace (unshare)"
+elif in_recorded_namespace; then
+	FALLBACK="this CIF namespace has lost its mounts on lvrt.conf (the file was replaced outside the namespace)"
+	log_step "WARNING: $FALLBACK"
+	logger -t launch_lvrt_cif "WARNING: $LVRT_EXTRA: $FALLBACK; using the overlay method until the next manager start" 2>/dev/null || true
 else
 	FALLBACK="caller is not root and not in a CIF namespace"
 fi

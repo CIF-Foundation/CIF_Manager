@@ -104,6 +104,20 @@ LVRT_CIF_MOUNTS=follow
 
 Measured with `private` (December 2026): a later mount was not visible in the namespace, and an earlier mount stayed after the unmount in the system.
 
+### When `lvrt.conf` is replaced outside the namespace
+
+If a program outside the namespace replaces the shared `lvrt.conf` with a new file of the same name, Linux removes the mounts on it in all namespaces. LabVIEW does this when a project connects to the target and runs VIs (measured December 2026: the file had a new creation time, and the two mounts were gone from the CIF namespace).
+
+| Item | Effect |
+|------|--------|
+| Runtimes that are in operation | None. They read their config at their start. |
+| A later loader launch from the manager | The script finds no mount. It uses method 2 and writes a warning to the step log and to syslog (`launch_lvrt_cif: WARNING: ... has lost its mounts`). |
+| The next manager start | Makes a new namespace with new mounts. Method 1 is fully active again. |
+
+The manager launch writes the name of its namespace to `/var/run/lvrt-cif-namespace` (`LVRT_CIF_NSFILE`). A later launch uses it to tell "CIF namespace that lost its mounts" from "not a CIF namespace".
+
+On a unit where LabVIEW connects to the target, restart the manager after the LabVIEW work if the protection of method 1 is necessary.
+
 ### Limits of method 1
 
 - Inside a CIF namespace, only the child config can be launched. A launch with a different CIF config stops with an error after `LVRT_CIF_NS_WAIT` seconds.
@@ -158,6 +172,7 @@ Each step of the two methods writes a line with a time stamp to `/tmp/lvrt-cif-l
 | `LVRT_CIF_NS_WAIT` | `15` | Method 1: seconds to wait until `lvrt.conf` is equal to the CIF config |
 | `LVRT_CIF_READ_TIMEOUT` | `10` | Seconds to wait for the start line of the new lvrt |
 | `LVRT_CIF_STEPLOG` | `/tmp/lvrt-cif-launch.log` | Step log |
+| `LVRT_CIF_NSFILE` | `/var/run/lvrt-cif-namespace` | Method 1: file with the name of the last CIF namespace |
 | `LVRT_CIF_SNAPSHOT` | `/tmp/lvrt-cif-original.conf` | Method 2: snapshot file |
 | `LVRT_CIF_LOCK` | `/tmp/lvrt-cif-launch.lock` | Method 2: lock file |
 | `LVRT_CIF_LOCK_TIMEOUT` | `120` | Method 2: seconds to wait for the lock |
