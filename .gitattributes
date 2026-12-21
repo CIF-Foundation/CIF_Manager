@@ -20,7 +20,7 @@ Installers/opkg-utils/** text eol=lf
 # Source trees copied into installers at build time
 src/Orchestration/** text eol=lf
 src/protos/** text eol=lf
-src/RT Loader/** text eol=lf
+"src/RT Loader/**" text eol=lf
 src/Services/cif_manager_destroy text eol=lf
 src/Services/init.d/* text eol=lf
 
