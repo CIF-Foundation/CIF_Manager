@@ -43,6 +43,16 @@ DESTROY="/usr/local/bin/cif_manager_destroy"
 PIDFILE="/var/run/cifmanager.pid"
 # Seconds to wait after Destroy before sending SIGTERM to lvrt.
 STOP_TIMEOUT=30
+# Optional settings for the launch script, one NAME=value per line, for example
+# LVRT_CIF_MOUNTS=follow. See the README of the RT launcher.
+DEFAULTS="/etc/default/cifmanager"
+
+if [ -r "$DEFAULTS" ]; then
+	# set -a: each variable that the file sets goes to the launch script.
+	set -a
+	. "$DEFAULTS"
+	set +a
+fi
 
 log() {
 	printf '%s\n' "$NAME: $*" >&2

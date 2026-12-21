@@ -23,6 +23,8 @@ System V init scripts and supporting tools to start and stop the CIF Manager on 
 
 The launcher starts a second `./lvrt` process for the CIF Manager and records its PID in `/var/run/cifmanager.pid`. The manager and the plugin loaders that it starts run in a private mount namespace, where the CIF config is mounted on top of `lvrt.conf`. The shared `lvrt.conf` is not changed. See `src/RT Loader/README.md`.
 
+Optional settings for the launcher go in `/etc/default/cifmanager`, one `NAME=value` per line (for example `LVRT_CIF_MOUNTS=follow`). The service reads the file at each start and passes the values to the launcher.
+
 **Stop** calls `cif_manager_destroy`, which:
 
 1. Parses `/usr/local/cif/etc/cif.conf` for `Manager_Port` and `Server_Certificate_File`

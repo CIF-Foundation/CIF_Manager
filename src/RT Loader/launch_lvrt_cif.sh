@@ -9,7 +9,10 @@
 # Method 1 (default): private mount namespace. The shared lvrt.conf is not changed.
 #
 #   Called by root, outside a CIF namespace (the cifmanager service starts the manager):
-#     1. Make a new mount namespace (unshare -m).
+#     1. Make a new mount namespace (unshare -m). By default its mounts are private:
+#        a mount that is made later outside the namespace is not visible in it, and a
+#        mount from before stays in it. With LVRT_CIF_MOUNTS=follow the namespace
+#        follows the mounts and unmounts of the system (see the README).
 #     2. In it, bind-mount the CIF config file on top of lvrt.conf.
 #     3. Start ./lvrt as lvuser. The new lvrt and all its children are in the namespace.
 #     4. Wait until the new lvrt has printed its start line ("Welcome to LabVIEW
@@ -53,6 +56,11 @@
 #   LVRT_CONF                 lvrt.conf path (default: /etc/natinst/share/lvrt.conf)
 #   LVRT_DIR                  LabVIEW install dir (default: /usr/local/natinst/labview)
 #   LVRT_CIF_METHOD           auto (default) or overlay (use method 2)
+#   LVRT_CIF_MOUNTS           private (default) or follow. follow: the script makes the
+#                             mounts of the system shared (mount --make-rshared /, a
+#                             system-wide change until the next boot) and the new
+#                             namespace a slave of them, so later mounts and unmounts
+#                             of the system are visible to the CIF runtimes.
 #   LVRT_CIF_CHILD_CONF       Config for the runtimes that the new runtime starts
 #                             (default: lvrt_cif_pluginloader.conf adjacent to the CIF file)
 #   LVRT_CIF_NS_WAIT          Inside a CIF namespace: seconds to wait until lvrt.conf is
@@ -105,6 +113,7 @@ PRIMARY_WAIT_MAX="${LVRT_CIF_PRIMARY_WAIT_MAX:-30}"
 READ_TIMEOUT="${LVRT_CIF_READ_TIMEOUT:-10}"
 NS_WAIT="${LVRT_CIF_NS_WAIT:-15}"                       # In a CIF namespace: wait for lvrt.conf
 METHOD="${LVRT_CIF_METHOD:-auto}"                       # auto | overlay
+MOUNTS="${LVRT_CIF_MOUNTS:-private}"                    # private | follow
 BANNER="Welcome to LabVIEW Real-Time"                   # Start line that lvrt prints
 
 TAB=$(printf '\t')                                      # Field sep: section<TAB>token<TAB>value
@@ -439,12 +448,20 @@ verify_and_print_pid() {
 # unshare -m): put the CIF config on top of lvrt.conf. Returns 1 with no mount in place
 # when that is not possible; the caller then uses the overlay method.
 mount_cif_config() {
-	# Keep all mount changes inside this namespace. Without this, the bind mount could
-	# be visible to the primary lvrt.
-	if ! mount --make-rprivate / 2>/dev/null; then
-		log_step "WARNING: mount --make-rprivate failed"
+	# Keep the mount changes of this namespace inside it. Without this, the bind mount
+	# could be visible to the primary lvrt.
+	#   private: no mount event goes in or out.
+	#   slave:   mount events of the system come in, no mount event goes out.
+	if [ "${LVRT_CIF_INNER_MOUNTS:-private}" = follow ]; then
+		_prop=rslave
+	else
+		_prop=rprivate
+	fi
+	if ! mount "--make-$_prop" / 2>/dev/null; then
+		log_step "WARNING: mount --make-$_prop failed"
 		return 1
 	fi
+	log_step "namespace mounts: $_prop"
 	if ! mount --bind "$CIF" "$LIVE" 2>/dev/null; then
 		log_step "WARNING: bind mount of $CIF on $LIVE failed"
 		return 1
@@ -552,6 +569,7 @@ if [ "${LVRT_CIF_INNER:-}" = 1 ]; then
 	# Root, started again by unshare -m (see below). The new lvrt must not get this mark.
 	unset LVRT_CIF_INNER
 	if mount_cif_config; then
+		unset LVRT_CIF_INNER_MOUNTS
 		launch_in_new_namespace
 	fi
 	FALLBACK="mount in the new namespace not possible"
@@ -565,8 +583,19 @@ elif live_is_mounted; then
 elif [ "$(id -u)" -eq 0 ]; then
 	if command -v unshare >/dev/null 2>&1 && unshare -m true 2>/dev/null; then
 		log_step "start (new namespace): cif=$CIF pidfile=$PIDFILE"
+		if [ "$MOUNTS" = follow ]; then
+			# The new namespace must start as a peer of the system mounts, then it is
+			# made a slave (mount_cif_config). That needs shared mounts in the system
+			# and an unshare that does not make the copy private.
+			if unshare -m --propagation unchanged true 2>/dev/null && mount --make-rshared / 2>/dev/null; then
+				log_step "LVRT_CIF_MOUNTS=follow: system mounts made shared"
+				trap - EXIT INT TERM
+				LVRT_CIF_INNER=1 LVRT_CIF_INNER_MOUNTS=follow exec unshare -m --propagation unchanged /bin/sh "$SELF" "$CIF" "$LVRT_EXTRA" "$PIDFILE"
+			fi
+			log_step "WARNING: LVRT_CIF_MOUNTS=follow not possible on this system, using private mounts"
+		fi
 		trap - EXIT INT TERM
-		LVRT_CIF_INNER=1 exec unshare -m /bin/sh "$SELF" "$CIF" "$LVRT_EXTRA" "$PIDFILE"
+		LVRT_CIF_INNER=1 LVRT_CIF_INNER_MOUNTS=private exec unshare -m /bin/sh "$SELF" "$CIF" "$LVRT_EXTRA" "$PIDFILE"
 	fi
 	FALLBACK="no mount namespace (unshare)"
 else

@@ -55,7 +55,7 @@ The CIF runtimes get a private view of the `lvrt.conf` path. The shared file is 
 
 | Step | What the script does | Why |
 |------|----------------------|-----|
-| 1 | Starts itself again in a new mount namespace (`unshare -m`) and makes all mounts private. | Mount changes stay in the namespace. |
+| 1 | Starts itself again in a new mount namespace (`unshare -m`) and makes all mounts private (default) or slave (`LVRT_CIF_MOUNTS=follow`). | Mount changes of the namespace stay in it. |
 | 2 | Bind-mounts the CIF config (`lvrt_cif_manager.conf`) on top of `lvrt.conf`. | In this namespace, `lvrt.conf` is the manager config. |
 | 3 | Starts `./lvrt` as `lvuser`. | The new lvrt and all its children are in the namespace. |
 | 4 | Waits until the new lvrt has printed `Welcome to LabVIEW Real-Time` in its log, with a time limit (`LVRT_CIF_READ_TIMEOUT`, default 10 s). | lvrt prints this line after its last read of `lvrt.conf` (strace). |
@@ -82,6 +82,27 @@ A user namespace (`unshare -r`) is not used. lvrt gets its real-time rights from
 | Runtimes in the namespace | Same RR threads and locked memory as with the overlay method |
 | Shared `lvrt.conf` | Same checksum before and after all tests. The mount was not visible outside the namespace. |
 | Launch time | Manager 0.6 s to 1.3 s (overlay: 1.5 s, plus up to 5 s wait at boot). Loader 0.3 s (overlay: 0.9 s). |
+
+### Mounts of the system (`LVRT_CIF_MOUNTS`)
+
+A mount namespace starts as a copy of the mount table of the system. What comes after that depends on `LVRT_CIF_MOUNTS`:
+
+| Value | A mount that is made after the manager start (USB drive, network share) | A mount from before the manager start that is unmounted in the system | Change to the system |
+|-------|------|------|------|
+| `private` (default) | Not visible to the CIF runtimes | Stays mounted in the CIF namespace until the manager stops. The device stays in use. | None |
+| `follow` | Visible | Unmounted in the CIF namespace also | The script runs `mount --make-rshared /` before it makes the namespace. All mounts of the system stay shared until the next boot. |
+
+With `private`, make all mounts that plugins use before the manager starts, or restart the manager after a mount.
+
+With `follow`, the namespace is a slave of the system mounts: mount events come in, and the CIF mounts on `lvrt.conf` do not go out. The effect of shared mounts on other software of the unit (for example containers) was not examined. If `follow` is not possible on a system, the script logs a warning and uses `private`.
+
+To set the value for the `cifmanager` service, put a line in `/etc/default/cifmanager`:
+
+```
+LVRT_CIF_MOUNTS=follow
+```
+
+Measured with `private` (December 2026): a later mount was not visible in the namespace, and an earlier mount stayed after the unmount in the system.
 
 ### Limits of method 1
 
@@ -132,6 +153,7 @@ Each step of the two methods writes a line with a time stamp to `/tmp/lvrt-cif-l
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `LVRT_CIF_METHOD` | `auto` | `overlay` = use method 2 |
+| `LVRT_CIF_MOUNTS` | `private` | Method 1: `follow` = the namespace follows the mounts and unmounts of the system |
 | `LVRT_CIF_CHILD_CONF` | `lvrt_cif_pluginloader.conf` adjacent to the CIF config | Method 1: config for the runtimes that the new runtime starts |
 | `LVRT_CIF_NS_WAIT` | `15` | Method 1: seconds to wait until `lvrt.conf` is equal to the CIF config |
 | `LVRT_CIF_READ_TIMEOUT` | `10` | Seconds to wait for the start line of the new lvrt |
