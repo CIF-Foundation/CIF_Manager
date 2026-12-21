@@ -1,8 +1,11 @@
 #!/bin/sh
 # cifmanager — System V init script for the CIF Manager on NI Linux RT.
 #
-# Start: runs launch_lvrt_cif.sh, which briefly overlays lvrt.conf, starts a second
-#        ./lvrt as lvuser for the manager RTEXE, then restores lvrt.conf.
+# Start: runs launch_lvrt_cif.sh, which starts a second ./lvrt as lvuser for the
+#        manager RTEXE in a private mount namespace. In that namespace the manager
+#        config is mounted on top of lvrt.conf; the shared lvrt.conf is not changed.
+#        (Fallback when no mount namespace is available: the script overlays
+#        lvrt.conf for the time of the start and restores it.)
 # Stop:  calls cif_manager_destroy (gRPC Destroy RPC), waits for lvrt to exit, then
 #        sends SIGTERM if needed.
 #
@@ -27,9 +30,9 @@
 
 NAME="CIF Manager"
 
-# launch_lvrt_cif.sh merges LVRT_CIF_CONF into live lvrt.conf, starts ./lvrt, restores config.
+# launch_lvrt_cif.sh gives the new ./lvrt LVRT_CIF_CONF as its lvrt.conf and starts it.
 LAUNCH_SCRIPT="/usr/local/cif/manager/loaders/launch_lvrt_cif.sh"
-# CIF overlay INI: sets RTTarget.ApplicationPath to cif_manager_startup.rtexe, etc.
+# CIF config INI: sets RTTarget.ApplicationPath to cif_manager_startup.rtexe, etc.
 LVRT_CIF_CONF="/usr/local/cif/manager/loaders/lvrt_cif_manager.conf"
 # Extra argv for ./lvrt (visible in ps); must match manager loader identity.
 LVRT_MARKER="Default_LabVIEW_Manager"
